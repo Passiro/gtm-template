@@ -174,7 +174,9 @@ ___SANDBOXED_JS_FOR_WEB_TEMPLATE___
 // 1. Passiro's Google developer ID.
 // 2. Consent Mode defaults: everywhere, the EEA, the UK and Switzerland (always denied), then the region table.
 // 3. url_passthrough and ads_data_redaction.
-// 4. A returning visitor's stored choice (the passiro_consent cookie), applied at once.
+// 4. Nothing from a cookie (1.1.0): a returning visitor's stored choice reaches Consent Mode only after passiro.js has
+//    validated it (the domain's re-prompt period, a shared consent's group rules), as an update through
+//    Passiro.onConsent. Google tags that fire before it wait up to wait_for_update and otherwise use the defaults.
 // 5. PassiroConfig for passiro.js (Tag Manager mode: it sends no Consent Mode command itself), then passiro.js is
 //    injected. When it has loaded, this tag registers with Passiro.onConsent, which calls it with every consent state
 //    Passiro applies (the current one at once); the tag applies it with updateConsentState.
@@ -184,7 +186,6 @@ ___SANDBOXED_JS_FOR_WEB_TEMPLATE___
 
 const callInWindow = require('callInWindow');
 const copyFromWindow = require('copyFromWindow');
-const getCookieValues = require('getCookieValues');
 const getType = require('getType');
 const gtagSet = require('gtagSet');
 const injectScript = require('injectScript');
@@ -196,6 +197,9 @@ const setInWindow = require('setInWindow');
 const updateConsentState = require('updateConsentState');
 
 const DEVELOPER_ID = 'dNWFiMz';
+// This template's version, also in the published container: Passiro's consent sharing check looks for it there
+// (contract 2 = from 1.1.0)
+const TEMPLATE_VERSION = 'passiro-cmp-template-1.1.0';
 const SCRIPT_URL = 'https://cdn.passiro.com/passiro.js';
 // The EEA, the UK and Switzerland: consent is required first, so their defaults are always denied
 const EEA = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT',
@@ -223,34 +227,6 @@ const defaults = (value, wait) => {
   });
   state.wait_for_update = wait;
   return state;
-};
-
-// Passiro's cookies: {necessary:1,preferences:0,statistics:1,marketing:0,stamp:1764150000,id:abc} (passiro_consent)
-// and {v:1,so:1,...} (passiro_usp, so = the US opt-out of sale, sharing and targeted advertising)
-const parseCookie = (name) => {
-  const values = getCookieValues(name);
-  const raw = values && values.length ? makeString(values[0]) : '';
-  if (raw.length < 2 || raw.charAt(0) !== '{' || raw.charAt(raw.length - 1) !== '}') return undefined;
-  const out = {};
-  raw.slice(1, -1).split(',').forEach((pair) => {
-    const i = pair.indexOf(':');
-    if (i > 0) out[pair.substring(0, i)] = pair.substring(i + 1);
-  });
-  return out;
-};
-
-const fromStoredChoice = (choice, usOptOut) => {
-  const state = (on) => (on ? 'granted' : 'denied');
-  const ads = choice.marketing === '1' && !usOptOut;
-  return {
-    ad_storage: state(ads),
-    ad_user_data: state(ads),
-    ad_personalization: state(ads),
-    analytics_storage: state(choice.statistics === '1'),
-    functionality_storage: state(choice.preferences === '1'),
-    personalization_storage: state(choice.preferences === '1'),
-    security_storage: 'granted'
-  };
 };
 
 // Called by passiro.js with { reason, categories, gcm, tcString, acString, consentId }. gcm holds the Consent Mode
@@ -298,13 +274,9 @@ if (copyFromWindow('Passiro.version')) {
   gtagSet('url_passthrough', data.urlPassthrough === true);
   gtagSet('ads_data_redaction', data.adsDataRedaction === true);
 
-  const stored = parseCookie('passiro_consent');
-  if (stored && stored.stamp) {
-    const us = parseCookie('passiro_usp');
-    updateConsentState(fromStoredChoice(stored, !!(us && us.so === '1')));
-  }
-
-  setInWindow('PassiroConfig', { gtm: true, siteId: data.siteId, events: data.pushDataLayerEvents !== false }, true);
+  // contract 2: this template applied nothing from a cookie, so passiro.js may rely on every consent state having been
+  // validated by it (and may apply a shared consent on this installation)
+  setInWindow('PassiroConfig', { gtm: true, contract: 2, template: TEMPLATE_VERSION, siteId: data.siteId, events: data.pushDataLayerEvents !== false }, true);
   injectScript(SCRIPT_URL, () => {
     callInWindow('Passiro.onConsent', onPassiroConsent);
   }, () => {
@@ -480,37 +452,6 @@ ___WEB_PERMISSIONS___
   {
     "instance": {
       "key": {
-        "publicId": "get_cookies",
-        "versionId": "1"
-      },
-      "param": [
-        {
-          "key": "cookieAccess",
-          "value": {
-            "type": 1,
-            "string": "specific"
-          }
-        },
-        {
-          "key": "cookieNames",
-          "value": {
-            "type": 2,
-            "listItem": [
-              { "type": 1, "string": "passiro_consent" },
-              { "type": 1, "string": "passiro_usp" }
-            ]
-          }
-        }
-      ]
-    },
-    "clientAnnotations": {
-      "isEditedByUser": true
-    },
-    "isRequired": true
-  },
-  {
-    "instance": {
-      "key": {
         "publicId": "access_globals",
         "versionId": "1"
       },
@@ -630,6 +571,8 @@ scenarios:
     assertThat(got.config.gtm).isTrue();
     assertThat(got.config.siteId).isEqualTo('a1b2c3d4e5f60718293a4b5c6d7e8f90');
     assertThat(got.config.events).isTrue();
+    assertThat(got.config.contract).isEqualTo(2);
+    assertThat(got.config.template).isEqualTo('passiro-cmp-template-1.1.0');
 - name: Outside the EEA granted region rows EEA codes never granted
   code: |-
     const defaults = [];
@@ -647,28 +590,11 @@ scenarios:
     assertThat(defaults[2].ad_storage).isEqualTo('denied');
     assertThat(defaults[3].region).isEqualTo(['US-NY']);
     assertThat(defaults[3].analytics_storage).isEqualTo('granted');
-- name: A returning visitors stored choice is applied at once
+- name: A stored cookie is never applied - the state comes validated from passiro-js
   code: |-
-    mock('getCookieValues', function (name) {
-      return name === 'passiro_consent' ? ['{necessary:1,preferences:0,statistics:1,marketing:1,stamp:1764150000,id:abc123}'] : [];
-    });
     runCode(mockData);
-    assertApi('updateConsentState').wasCalledWith({
-      ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted', analytics_storage: 'granted',
-      functionality_storage: 'denied', personalization_storage: 'denied', security_storage: 'granted'
-    });
-- name: A stored US opt-out keeps the advertising types denied
-  code: |-
-    mock('getCookieValues', function (name) {
-      if (name === 'passiro_consent') return ['{necessary:1,preferences:1,statistics:1,marketing:1,stamp:1764150000,id:abc123}'];
-      if (name === 'passiro_usp') return ['{v:1,so:1,sh:1,ta:1,src:panel,at:1764150000,g:0,ana:1,fn:1,dis:1764150000,oi:0,id:abc123}'];
-      return [];
-    });
-    runCode(mockData);
-    assertApi('updateConsentState').wasCalledWith({
-      ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted',
-      functionality_storage: 'granted', personalization_storage: 'granted', security_storage: 'granted'
-    });
+    assertApi('updateConsentState').wasNotCalled();
+    assertApi('gtmOnSuccess').wasCalled();
 - name: Every state passiro-js applies is passed to updateConsentState - gcm null keeps the defaults
   code: |-
     const payloads = [
@@ -714,7 +640,6 @@ setup: |-
     adsDataRedaction: true,
     pushDataLayerEvents: true
   };
-  mock('getCookieValues', function () { return []; });
   mock('copyFromWindow', function () { return undefined; });
 
 
@@ -729,4 +654,6 @@ Setup:
 - Fire your Google tag once per page (for example on Initialization - All Pages), not on two triggers.
 
 The bundle side of the contract (PassiroConfig, Passiro.onConsent, passiro_consent_update) is in passiro.js from
-bundle 1.14 (VER 2.14.0).
+bundle 1.14 (VER 2.14.0). Template 1.1.0 (PassiroConfig.contract 2) reads no cookie: a stored choice is applied only
+after passiro.js 1.16 (VER 2.16.0) has validated it. Template 1.0.0 applied passiro_consent itself in Consent
+Initialization, unvalidated; consent sharing never applies a group's consent with it.

@@ -12,7 +12,8 @@ On **Consent Initialization - All Pages**, in this order:
 2. Sets the Consent Mode defaults: denied in the EEA, the UK and Switzerland, your choice everywhere else, and your
    own defaults for specific regions. `security_storage` is always granted.
 3. Applies `url_passthrough` and `ads_data_redaction` (both optional).
-4. For a returning visitor, applies their stored choice at once, before the banner script has loaded.
+4. Reads no cookie. A returning visitor's stored choice is applied as soon as the banner script has checked that it is
+   still valid (your re-prompt period, and with consent sharing the group's rules), not before.
 5. Loads the Passiro banner and applies every consent choice the visitor makes, in the same page view.
 
 The tag never calls `gtag()` and contains no Custom HTML.
@@ -39,10 +40,17 @@ two for a clean setup.
 | Passiro site ID | (required) | Your site in Passiro. |
 | Default outside the EEA, the UK and Switzerland | Denied | Where Passiro shows no banner, these defaults stay in force. |
 | Defaults for specific regions | (none) | ISO 3166-1 or 3166-2 codes (for example `US-CA, BR`) with Granted or Denied. EEA, UK and Swiss codes are never granted. |
-| Wait for update | 500 ms | How long Google tags wait for the stored or new choice. Minimum 500. |
+| Wait for update | 500 ms | How long Google tags wait for the visitor's validated stored choice or new choice. Minimum 500. A tag that fires later than this before the choice is known uses the defaults. |
 | url_passthrough | On | Passes ad click information through URLs while consent is denied. |
 | ads_data_redaction | On | Redacts ads data while `ad_storage` is denied. |
 | Push the dataLayer event | On | See below. |
+
+## Version 1.1.0 and the Passiro script
+
+Version 1.1.0 needs passiro.js from bundle 1.16. Version 1.0.0 applied a stored choice from the cookie before the
+banner script had checked it, so an expired choice, or one withdrawn on another site of the same domain, could reach
+your tags first. Update the template from the Community Template Gallery. Consent sharing between your sites is only
+switched on for Tag Manager installations that use version 1.1.0 or later.
 
 ## Tags without built-in consent checks
 
