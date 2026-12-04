@@ -3,6 +3,10 @@ documentation: "https://github.com/Passiro/gtm-template#readme"
 versions:
   # Latest version first. sha: the commit in this repository that contains that version of template.tpl
   # (commit template.tpl first, then add its sha here in a second commit).
+  - sha: 71d1bca39fe01bffedc754532217cac5d9a2b1f2
+    changeNotes: |2
+      Reads no cookie: a returning visitor's stored choice is applied only after passiro.js has validated it
+      (re-prompt period, consent sharing). The get_cookies permission is removed.
   - sha: f32f0950b2ed076ac6a75417c229886045a44672
     changeNotes: |2
       First release: Consent Mode v2 defaults per region, the stored choice from the cookie, passiro.js in Tag
